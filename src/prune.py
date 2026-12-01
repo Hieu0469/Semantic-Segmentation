@@ -29,6 +29,18 @@ def build_ignored_layers(model: nn.Module) -> list:
     except AttributeError:
         print("[prune] Không tìm thấy model.segmentation_head — kiểm tra lại kiến trúc")
 
+    # mymmseg EncoderDecoder: lớp phân loại cuối (cls_seg) của decode_head
+    try:
+        ignored.append(model.decode_head.cls_seg)
+    except AttributeError:
+        print("[prune] Không tìm thấy model.decode_head.cls_seg (chỉ áp dụng cho mymmseg)")
+
+    # mymmseg EncoderDecoder: lớp phân loại cuối của auxiliary_head (nếu có)
+    try:
+        ignored.append(model.auxiliary_head.cls_seg)
+    except AttributeError:
+        print("[prune] Không tìm thấy model.auxiliary_head.cls_seg (chỉ áp dụng cho mymmseg)")
+
     # LiteMLA attention blocks
     for name, module in model.named_modules():
         if "LiteMLA" in type(module).__name__:
