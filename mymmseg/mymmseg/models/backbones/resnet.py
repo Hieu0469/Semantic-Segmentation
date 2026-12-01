@@ -531,3 +531,5 @@ class ResNetV1d(ResNet):
     """ResNetV1d: deep_stem=True, avg_down=True."""
     def __init__(self, **kwargs):
         super().__init__(deep_stem=True, avg_down=True, **kwargs)
+
+        
