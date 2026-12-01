@@ -1,30 +1,18 @@
 """Abstract base class for all segmentors (full models)."""
 
-from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Tuple, Union
+from abc import abstractmethod
+from typing import Dict, List, Optional, Tuple
+from ...utils.base_module import BaseModule
+
 
 import torch
-import torch.nn as nn
 
 
-class BaseSegmentor(nn.Module, ABC):
-    """Abstract base class for segmentation models.
+class BaseSegmentor(BaseModule):
+    """Abstract base class for segmentation models."""
 
-    A segmentor wires together:
-        backbone → (optional neck) → decode_head → logits
-
-    Subclasses must implement:
-        - forward_train()   training pass returning a loss dict
-        - forward_test()    inference pass returning logit or pred map
-        - encode_decode()   shared backbone + decode step
-
-    The base class provides:
-        - Unified forward() dispatching train/test mode
-        - extract_feat()    runs the backbone
-    """
-
-    def __init__(self):
-        super().__init__()
+    def __init__(self, init_cfg: Optional[dict] = None):
+        super().__init__(init_cfg)
 
     # ── Must-implement API ────────────────────────────────────────────────────
 
