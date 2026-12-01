@@ -5,6 +5,7 @@ Supports BasicBlock / Bottleneck, deep_stem, avg_down, dilation,
 multi_grid, DCN placeholder, frozen_stages, norm_eval.
 """
 
+import re
 import warnings
 from typing import List, Optional, Sequence, Tuple, Union
 
@@ -278,7 +279,9 @@ class ResNet(BaseModule):
         zero_init_residual: Zero-init last BN in each block. Default: True.
         multi_grid: Multi-grid dilation for last stage. Default: None.
         contract_dilation: Halve first dilation in each stage. Default: False.
-        pretrained (str): Path to pretrained weights. Default: None.
+        pretrained (str): Pretrained weights, loaded when the model is built.
+            A local path, an http(s) URL, or 'torchvision://resnet18|34|50|101|152'.
+            Default: None.
         init_cfg: Init config dict. Default: None.
     """
 
@@ -325,7 +328,6 @@ class ResNet(BaseModule):
             'init_cfg and pretrained cannot both be set'
 
         if isinstance(pretrained, str):
-            warnings.warn('pretrained is deprecated — use init_cfg instead')
             self.init_cfg = dict(type='Pretrained', checkpoint=pretrained)
         elif pretrained is None and init_cfg is None:
             self.init_cfg = [
@@ -407,7 +409,31 @@ class ResNet(BaseModule):
         self._freeze_stages()
         self.feat_dim = self.block.expansion * base_channels * 2 ** (len(self.stage_blocks) - 1)
 
+        # Load pretrained weights right away when `pretrained` (or a
+        # Pretrained init_cfg) is given, so the model is usable after __init__.
+        cfgs = self.init_cfg if isinstance(self.init_cfg, list) else [self.init_cfg]
+        if any(isinstance(c, dict) and c.get('type') == 'Pretrained' for c in cfgs):
+            self.init_weights()
+
     # ── helpers ───────────────────────────────────────────────────────────────
+
+    def convert_pretrained_state_dict(self, state):
+        """Adapt a torchvision ResNet state_dict to this module's layer names.
+
+        - drops the classifier ('fc.*')
+        - renames 'bn<N>' -> '<norm_abbr><N>' (e.g. 'syncbn1' for SyncBN),
+          because build_norm_layer names norm layers after their type.
+        """
+        abbr = self.norm1_name.rstrip('0123456789')   # 'bn' / 'syncbn' / 'gn' ...
+        out = {}
+        for k, v in state.items():
+            if k.startswith('fc.'):
+                continue
+            if abbr != 'bn':
+                k = re.sub(r'(^|\.)bn(\d+)\.',
+                           lambda m: f'{m.group(1)}{abbr}{m.group(2)}.', k)
+            out[k] = v
+        return out
 
     def make_stage_plugins(self, plugins, stage_idx):
         stage_plugins = []

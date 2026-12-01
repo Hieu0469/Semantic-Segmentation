@@ -5,6 +5,7 @@ API-compatible with the original: supports init_cfg, init_weights(), is_init.
 """
 
 import copy
+import warnings
 from abc import ABCMeta
 from typing import Iterable, List, Optional, Union
 
@@ -149,20 +150,54 @@ def _uniform_init(m, a=0, b=1, bias=0, **_):
         if m.bias is not None:
             nn.init.constant_(m.bias, bias)
 
-def _load_pretrained(module, cfg):
+# Official torchvision (V1) ImageNet weights, i.e. what mmcv resolves
+# 'torchvision://<name>' to. Same file names as torchvision, so the download
+# is shared with torchvision's cache (~/.cache/torch/hub/checkpoints).
+_TORCHVISION_URLS = {
+    'resnet18':  'https://download.pytorch.org/models/resnet18-f37072fd.pth',
+    'resnet34':  'https://download.pytorch.org/models/resnet34-b627a593.pth',
+    'resnet50':  'https://download.pytorch.org/models/resnet50-0676ba61.pth',
+    'resnet101': 'https://download.pytorch.org/models/resnet101-63fe2227.pth',
+    'resnet152': 'https://download.pytorch.org/models/resnet152-394f9c45.pth',
+}
+
+
+def _read_checkpoint(checkpoint: str):
+    """Load a checkpoint from a local path, an http(s) URL or 'torchvision://<name>'."""
     import torch
+    if checkpoint.startswith('torchvision://'):
+        name = checkpoint[len('torchvision://'):]
+        if name not in _TORCHVISION_URLS:
+            raise KeyError(
+                f"Unknown torchvision model '{name}'. "
+                f"Available: {sorted(_TORCHVISION_URLS)}")
+        checkpoint = _TORCHVISION_URLS[name]
+    if checkpoint.startswith(('http://', 'https://')):
+        return torch.hub.load_state_dict_from_url(
+            checkpoint, map_location='cpu', progress=True)
+    return torch.load(checkpoint, map_location='cpu')
+
+
+def _load_pretrained(module, cfg):
     checkpoint = cfg.get('checkpoint')
     if checkpoint is None:
         return
     print(f"[BaseModule] Loading pretrained weights from: {checkpoint}")
-    state = torch.load(checkpoint, map_location='cpu')
-    if 'state_dict' in state:
+    state = _read_checkpoint(checkpoint)
+    if isinstance(state, dict) and 'state_dict' in state:
         state = state['state_dict']
+    # Let the module adapt foreign key names (e.g. torchvision 'bn1' -> 'syncbn1').
+    convert = getattr(module, 'convert_pretrained_state_dict', None)
+    if callable(convert):
+        state = convert(state)
     missing, unexpected = module.load_state_dict(state, strict=False)
     if missing:
-        print(f"  Missing keys : {missing}")
+        warnings.warn(f"{type(module).__name__}: {len(missing)} keys NOT loaded "
+                      f"from '{checkpoint}' (still randomly initialised): {missing}")
     if unexpected:
         print(f"  Unexpected   : {unexpected}")
+    if not missing and not unexpected:
+        print("  All keys matched.")
 
 
 # ── MMSeg-compatible container classes ───────────────────────────────────────
@@ -183,4 +218,3 @@ class ModuleDict(BaseModule, nn.ModuleDict):
     def __init__(self, modules: Optional[dict] = None, init_cfg: Optional[dict] = None):
         BaseModule.__init__(self, init_cfg)
         nn.ModuleDict.__init__(self, modules)
-
