@@ -23,8 +23,8 @@ class BaseSegmentor(nn.Module, ABC):
         - extract_feat()    runs the backbone
     """
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, init_cfg: Optional[dict] = None):
+        super().__init__(init_cfg)
 
     # ── Must-implement API ────────────────────────────────────────────────────
 
