@@ -79,6 +79,14 @@ def prune_model(
 
     imp = tp.importance.GroupMagnitudeImportance(p=2)
 
+    # mymmseg: forward mặc định chỉ đi qua decode_head nên auxiliary_head không
+    # nằm trong đồ thị phụ thuộc -> backbone bị prune nhưng conv đầu của aux head
+    # vẫn giữ in_channels cũ (lỗi "expected 256 channels, but got 120").
+    # Trace bằng forward_both để cả hai head được prune đồng bộ với backbone.
+    forward_fn = None
+    if getattr(m, "with_auxiliary_head", False) and hasattr(m, "forward_both"):
+        forward_fn = lambda model, x: model.forward_both(x)
+
     pruner = tp.pruner.BasePruner(
         m,
         example_inputs,
@@ -89,6 +97,7 @@ def prune_model(
         isomorphic      = True,
         global_pruning  = True,
         round_to        = round_to,
+        forward_fn      = forward_fn,
     )
 
     if verbose:
