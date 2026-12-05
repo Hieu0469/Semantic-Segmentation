@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 import lightning as L
 from torchmetrics import JaccardIndex
-from segmentation_models_pytorch.losses import DiceLoss
+from src.losses import build_loss, DEFAULT_LOSS_CFG
 
 from src.config import CFG
 from src.dataset import ADE20KDataset, CityscapesDataset, build_ade20k_transforms, build_cityscapes_transforms
@@ -130,18 +130,19 @@ class SegmentationModule(L.LightningModule):
         else:
             raise ValueError(f"dataset_name '{cfg.dataset_name}' không hợp lệ. Hãy chọn 'cityscapes' hoặc 'ade20k'.")
         # ── Loss ──────────────────────────────────────────────────────────
-        weights = getattr(cfg, "class_weights", None)
-        weights = torch.tensor(weights, dtype=torch.float) if weights is not None else None
-        self.ce_loss   = nn.CrossEntropyLoss(
-            weight       = weights,
-            ignore_index = cfg.ignore_index,
+        # cfg.loss_cfg: dict hoặc list[dict] (xem src/losses.py). Không khai báo
+        # thì dùng CE + 0.5*Dice như trước; riêng mymmseg khi train vẫn dùng CE
+        # cứng trong EncoderDecoder.forward_train (hành vi cũ).
+        loss_cfg = getattr(cfg, "loss_cfg", None)
+        self.use_custom_loss = loss_cfg is not None
+        self.criterion = build_loss(
+            loss_cfg if loss_cfg is not None else DEFAULT_LOSS_CFG,
+            ignore_index  = cfg.ignore_index,
+            class_weights = getattr(cfg, "class_weights", None),
         )
-        self.dice_loss = DiceLoss(
-            mode         = "multiclass",
-            ignore_index = cfg.ignore_index,
-            from_logits  = True,
-        )
-        self.dice_weight = 0.5
+        # trọng số loss của auxiliary head (chỉ dùng với mymmseg + loss_cfg)
+        self.aux_loss_weight = getattr(
+            cfg, "aux_loss_weight", getattr(self.model, "aux_loss_weight", 0.4))
 
         # ── Metrics ───────────────────────────────────────────────────────
         metric_kwargs = dict(
@@ -164,10 +165,7 @@ class SegmentationModule(L.LightningModule):
         return logits
 
     def _compute_loss(self, logits, masks):
-        ce   = self.ce_loss(logits, masks)
-        # return ce
-        dice = self.dice_loss(logits, masks)
-        return ce + self.dice_weight * dice
+        return self.criterion(logits, masks)
 
     # ── forward ──────────────────────────────────────────────────────────
     def forward(self, x):
@@ -177,8 +175,17 @@ class SegmentationModule(L.LightningModule):
     def training_step(self, batch, batch_idx):
         images, masks = batch
 
-        if self.cfg.model_type == "mymmseg":
-            # forward_train trả về dict losses
+        if self.cfg.model_type == "mymmseg" and self.use_custom_loss:
+            # Loss do cfg.loss_cfg quy định (cùng loss với validation).
+            # forward_both chỉ chạy model một lần, trả về cả main và aux logits.
+            logits, aux_logits = self.model.forward_both(images)
+            logits = self._resize_to_mask(logits, masks)
+            loss = self._compute_loss(logits, masks)
+            if aux_logits is not None:
+                aux_logits = self._resize_to_mask(aux_logits, masks)
+                loss = loss + self.aux_loss_weight * self._compute_loss(aux_logits, masks)
+        elif self.cfg.model_type == "mymmseg":
+            # hành vi cũ: forward_train trả về dict losses (CE cứng)
             loss_dict = self.model.forward_train(images, masks)
             loss = sum(loss_dict.values())          # tổng tất cả loss thành scalar
             logits = self.model.forward_test(images)  # lấy logits để tính mIoU
