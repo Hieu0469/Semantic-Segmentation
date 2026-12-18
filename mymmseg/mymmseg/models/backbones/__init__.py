@@ -1,5 +1,6 @@
 from .base_backbone import BaseBackbone
 from .resnet import ResNet, ResNetV1c, ResNetV1d
+from .efficientvit import EfficientViT
 from .swin_transformer import (        # ← thêm dòng này
     SwinTransformer,
     SwinTransformerTiny,
@@ -11,6 +12,7 @@ from .swin_transformer import (        # ← thêm dòng này
 __all__ = [
     "BaseBackbone",
     "ResNet", "ResNetV1c", "ResNetV1d",
+    "EfficientViT",
     "SwinTransformer",
     "SwinTransformerTiny", "SwinTransformerSmall",
     "SwinTransformerBase", "SwinTransformerLarge",
